@@ -1,0 +1,5 @@
+pystk2-gymnasium[cli]>=0.10
+torch
+numpy
+matplotlib
+tqdm

@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+.DS_Store
+runs/
+runs_backup*/
+dist/
+*.npz
+*.zip
+*.mp4
+results.csv
+select_best.csv
+curves.png

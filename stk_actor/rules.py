@@ -66,7 +66,7 @@ class SkidPilot:
     when the turn is over (after min_hold steps to get the boost).
     """
 
-    def __init__(self, start_rate=0.5, release_rate=0.3, min_hold=10, max_hold=60,
+    def __init__(self, start_rate=0.5, release_rate=0.3, min_hold=12, max_hold=60,
                  look=12.0, look_per_speed=0.6, min_speed=15.0, edge=0.6):
         self.edge = edge  # stop if we get too close to the edge
         self.start_rate, self.release_rate = start_rate, release_rate
@@ -141,7 +141,7 @@ class ButtonRules:
                  track_length=None, attack_after_steps=500, hold_timeout=200,
                  skid_start_curv=0.4, skid_min_hold=12, skid_max_hold=35, skid_release_curv=0.15,
                  drift_source="policy", skid_force=False, pilot_start=0.5, pilot_release=0.3,
-                 pilot_min_hold=10, pilot_edge=0.6):
+                 pilot_min_hold=12, pilot_edge=0.6, unstick=True):
         if item_mode not in ITEM_MODES:
             raise ValueError(f"unknown item mode {item_mode}")
         # skid boost: ~1 s gives yellow, ~3 s gives red
@@ -150,6 +150,8 @@ class ButtonRules:
         # skid_force: force skids in sharp turns (experiment)
         self.skid_force, self.skid_dir, self.steer_fix = skid_force, 1.0, None
         # pilot mode: SkidPilot does the skid
+        # unstick: when blocked against a wall, back up while turning instead of waiting for rescue
+        self.unstick, self.acc_fix = unstick, None
         self.pilot = SkidPilot(start_rate=pilot_start, release_rate=pilot_release, min_hold=int(pilot_min_hold), edge=pilot_edge)
         self.skid_min_hold = skid_min_hold
         self.skid_max_hold = skid_max_hold
@@ -169,6 +171,7 @@ class ButtonRules:
         self.hold_steps = 0
         self.last_powerup = PU_NOTHING
         self.skid_steps = 0
+        self.blocked, self.reverse_steps, self.reverse_dir, self.tries = 0, 0, 1.0, 0
         if hasattr(self, "pilot"):
             self.pilot.reset()
 
@@ -178,6 +181,24 @@ class ButtonRules:
 
     def holding_strong(self, canon):
         return canon["powerup"] in STRONG_POWERUPS or canon["powerup_count"] > 1
+
+    def unstick_step(self, canon, acceleration):
+        # returns (steer, acc, brake) to use, or None to drive normally
+        if not self.unstick or self.step < 50:
+            return None
+        if self.reverse_steps > 0:
+            self.reverse_steps -= 1
+            return self.reverse_dir, 0.0, 1
+        if acceleration > 0.3 and speed_of(canon) < 2.0:
+            self.blocked += 1
+        else:
+            self.blocked, self.tries = 0, 0 if speed_of(canon) > 8.0 else self.tries
+        if self.blocked >= 5 and self.tries < 3:
+            self.blocked, self.tries, self.reverse_steps = 0, self.tries + 1, 8
+            a = angle_to(lookahead_point(canon, 10.0))
+            self.reverse_dir = -1.0 if a > 0 else 1.0  # backing up: turn the other way to face the track
+            return self.reverse_dir, 0.0, 1
+        return None
 
     def rescue(self, canon, acceleration):
         # rescue if we are stuck for ~2.5 s
@@ -283,7 +304,13 @@ class ButtonRules:
         wanted = bool(learned.pop("drift")) if "drift" in learned else None
         if self.drift_source == "rule":
             wanted = None
-        self.steer_fix = None
+        self.steer_fix, self.acc_fix = None, None
+        fix = self.unstick_step(canon, acceleration)
+        if fix is not None:
+            self.steer_fix, self.acc_fix, buttons["brake"] = fix
+            buttons["drift"] = 0
+            buttons.update({k: int(v) for k, v in learned.items() if k != "drift"})
+            return buttons
         if self.drift_source == "pilot":
             if self.use_drift:
                 buttons["drift"], fixed = self.pilot(canon, steer, True if wanted is None else wanted)

@@ -10,10 +10,23 @@ from .features import DEFAULT_FEATURES, make_features, to_canonical
 from .rules import ButtonRules, HeuristicDriver
 
 
+def dodge_bad_items(canon, ahead=15.0, half_width=1.6):
+    # steering nudge away from the closest banana / bubble gum in our way
+    best = 0.0
+    for pos, kind in canon["items"]:
+        x, z = float(pos[0]), float(pos[2])
+        if kind in (1, 4) and 0.0 < z < ahead and abs(x) < half_width:
+            push = (1.0 - z / ahead) * (-1.0 if x > 0 else 1.0)
+            if abs(push) > abs(best):
+                best = push
+    return best
+
+
 class Controller:
     def __init__(self, checkpoint=None, item_mode="attack", use_drift=None,
                  use_nitro=True, track_length=None, attack_after_steps=500, min_acc=1.0,
-                 **rule_kwargs):
+                 dodge=1.0, **rule_kwargs):
+        self.dodge = float(dodge)  # steer away from bananas / gum ahead (0 = off)
         self.min_acc = float(min_acc)  # 1.0 = always full throttle (tested, it's better)
         self.model = None
         self.feature_config = dict(DEFAULT_FEATURES)
@@ -65,10 +78,14 @@ class Controller:
     def act(self, obs):
         canon = to_canonical(obs)
         steer, acc, learned = self.drive(canon)
+        if self.dodge:
+            steer = float(np.clip(steer + self.dodge * dodge_bad_items(canon), -1.0, 1.0))
         acc = max(float(acc), self.min_acc)
         buttons = self.rules(canon, steer, acc, learned)
         if self.rules.steer_fix is not None:
             steer = self.rules.steer_fix
+        if self.rules.acc_fix is not None:
+            acc = self.rules.acc_fix
         self.last_action = (steer, 2.0 * acc - 1.0)
         self.last_drift = int(buttons["drift"])
         return {"steer": steer, "acceleration": acc, **buttons}

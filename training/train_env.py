@@ -51,8 +51,9 @@ class TrainEnv(gym.Env):
                  progress_scale=0.1, time_penalty=0.01, offroad_penalty=0.05,
                  overtake_bonus=1.0, finish_bonus=10.0, boost_bonus=0.0,
                  line_coef=0.0, skid_match=0.0, min_acc=0.0, item_bonus=0.0, boost_offroad_free=False, rule_kwargs=None,
-                 bad_item_penalty=0.0):
+                 bad_item_penalty=0.0, gap_coef=0.0):
         super().__init__()
+        self.gap_coef, self.last_gap = float(gap_coef), None
         self.bad_item_penalty, self.bad_cooldown = float(bad_item_penalty), 0
         self.boost_offroad_free = boost_offroad_free
         self.min_acc, self.item_bonus = float(min_acc), float(item_bonus)
@@ -157,6 +158,16 @@ class TrainEnv(gym.Env):
                 ahead += d > 0
         return 1 + ahead
 
+    def _gap(self):
+        # metres ahead of the best other kart (negative = behind the leader)
+        if len(self.env.world.karts) < 2:
+            return None
+        length = self.env.track.length
+        me = self._progress()
+        best = max((self._progress(k) - me + length / 2) % length - length / 2
+                   for i, k in enumerate(self.env.world.karts) if i != self.kart_ix)
+        return -best
+
     def _obs(self, raw_obs):
         self.canon = canonical_from_pystk(raw_obs)
         return make_features(self.canon, self.last_action, self.feature_config, self.last_drift)
@@ -223,6 +234,7 @@ class TrainEnv(gym.Env):
         self.frontier = self.last_progress
         self.position = int(self.kart.position)
         self.rel_rank = self._relative_rank() if self.spread else None
+        self.last_gap = self._gap() if self.gap_coef else None
         self.last_action = (0.0, 0.0)
         self.last_drift = 0
         self.drift_len = 0
@@ -238,6 +250,8 @@ class TrainEnv(gym.Env):
         buttons = self.rules(self.canon, steer, acc, learned)
         if self.rules.steer_fix is not None:
             steer = self.rules.steer_fix
+        if self.rules.acc_fix is not None:
+            acc = self.rules.acc_fix
         action = {"steer": np.array([steer], np.float32),
                   "acceleration": np.array([acc], np.float32), **buttons}
         obs, terminated, position = self._raw_step(action)
@@ -292,6 +306,11 @@ class TrainEnv(gym.Env):
             reward += self.boost_bonus
         if self.line_coef or self.skid_match:
             reward += self._ghost_reward(bool(buttons["drift"]))
+        if self.gap_coef:  # gain or loss on the leader (or on the second when we lead)
+            gap = self._gap()
+            if gap is not None and self.last_gap is not None:
+                reward += self.gap_coef * float(np.clip(gap - self.last_gap, -6.0, 6.0))
+            self.last_gap = gap
         if self.bad_item_penalty:  # drove over a banana or bubble gum
             self.bad_cooldown = max(0, self.bad_cooldown - 1)
             near = any(t in (1, 4) and math.hypot(p[0], p[2]) < 2.0

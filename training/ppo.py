@@ -86,10 +86,15 @@ def parse_args(argv=None):
     p.add_argument("--skid-start-curv", type=float, default=0.4)
     p.add_argument("--skid-min-hold", type=int, default=12, help="steps a skid is held at least (30 = red boost)")
     p.add_argument("--skid-max-hold", type=int, default=35)
+    p.add_argument("--pilot-start", type=float, default=0.5, help="SkidPilot: turn rate needed to start a skid")
+    p.add_argument("--pilot-edge", type=float, default=0.6, help="SkidPilot: stop the skid this close to the edge")
+    p.add_argument("--pilot-min-hold", type=int, default=12, help="SkidPilot: min skid length in steps")
     p.add_argument("--skid-force", action="store_true",
                    help="with --drift-source rule: skid in every sharp turn, the policy must learn to steer in skids")
     p.add_argument("--bad-item-penalty", type=float, default=0.0,
                    help="penalty for driving over a banana / bubble gum (try 2.0)")
+    p.add_argument("--gap-coef", type=float, default=0.0,
+                   help="reward for metres gained on the leader (or on the second when first), try 0.05")
     p.add_argument("--spread-prob", type=float, default=0.5,
                    help="share of random-start chunks where the bots are teleported around the learner")
     # league: races against older versions
@@ -146,9 +151,11 @@ def main(argv=None):
         boost_bonus=args.boost_bonus, line_coef=args.line_coef, skid_match=args.skid_match,
         min_acc=args.min_acc, item_bonus=args.item_bonus,
         boost_offroad_free=args.boost_offroad_free, bad_item_penalty=args.bad_item_penalty,
+        gap_coef=args.gap_coef,
         rule_kwargs={"drift_source": args.drift_source, "skid_start_curv": args.skid_start_curv,
                      "skid_force": args.skid_force, "skid_min_hold": args.skid_min_hold,
-                     "skid_max_hold": args.skid_max_hold},
+                     "skid_max_hold": args.skid_max_hold, "pilot_start": args.pilot_start,
+                     "pilot_edge": args.pilot_edge, "pilot_min_hold": args.pilot_min_hold},
         tracks=args.tracks, num_kart=args.num_kart, difficulty=args.difficulty,
         random_start_prob=args.random_start_prob, chunk_steps=args.chunk_steps,
         item_mode=args.item_mode, use_drift=args.use_drift,
@@ -180,7 +187,7 @@ def main(argv=None):
 
     with open(os.path.join(args.out, "config.json"), "w") as f:
         json.dump({**vars(args), "feature_config": feature_config, "n_features": n_obs}, f, indent=2)
-    extra = {"use_drift": args.use_drift, "drift_source": args.drift_source, "skid_start_curv": args.skid_start_curv, "skid_force": args.skid_force, "skid_min_hold": args.skid_min_hold, "skid_max_hold": args.skid_max_hold, "item_mode": args.item_mode, "algo": args.algo}
+    extra = {"use_drift": args.use_drift, "drift_source": args.drift_source, "skid_start_curv": args.skid_start_curv, "skid_force": args.skid_force, "skid_min_hold": args.skid_min_hold, "skid_max_hold": args.skid_max_hold, "pilot_start": args.pilot_start, "pilot_edge": args.pilot_edge, "pilot_min_hold": args.pilot_min_hold, "item_mode": args.item_mode, "algo": args.algo}
 
     T, N = args.rollout_steps, args.num_envs
     obs_buf = torch.zeros(T, N, n_obs)

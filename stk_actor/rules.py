@@ -67,8 +67,12 @@ class SkidPilot:
     """
 
     def __init__(self, start_rate=0.5, release_rate=0.3, min_hold=12, max_hold=60,
-                 look=12.0, look_per_speed=0.6, min_speed=15.0, edge=0.6):
+                 look=12.0, look_per_speed=0.6, min_speed=15.0, edge=0.6,
+                 far_scale=2.0, far_frac=0.5, off_start=0.5):
         self.edge = edge  # stop if we get too close to the edge
+        # start check: the turn must go on at a point far_scale x further (at least far_frac x start_rate),
+        # and we must be near the middle (|offset| < off_start * edge * half width)
+        self.far_scale, self.far_frac, self.off_start = far_scale, far_frac, off_start
         self.start_rate, self.release_rate = start_rate, release_rate
         self.min_hold, self.max_hold = min_hold, max_hold
         self.look, self.look_per_speed, self.min_speed = look, look_per_speed, min_speed
@@ -91,9 +95,9 @@ class SkidPilot:
         half = 0.5 * float(canon["paths"][0][2]) if canon["paths"] else 5.0  # half track width
         off = abs(float(canon["center_path_distance"]))
         if self.side == 0.0:
-            w_far = self.desired_rate(canon, 2.0)  # the turn has to go on further ahead too
+            w_far = self.desired_rate(canon, self.far_scale)  # the turn has to go on further ahead too
             if (allowed and v > self.min_speed and abs(w) > self.start_rate and w * w_far > 0
-                    and abs(w_far) > 0.5 * self.start_rate and off < 0.5 * self.edge * half):
+                    and abs(w_far) > self.far_frac * self.start_rate and off < self.off_start * self.edge * half):
                 self.side, self.t = (1.0 if w > 0 else -1.0), 1
                 return 1, self.side  # full lock at the start so we skid on the right side
             return 0, steer
@@ -141,7 +145,9 @@ class ButtonRules:
                  track_length=None, attack_after_steps=500, hold_timeout=200,
                  skid_start_curv=0.4, skid_min_hold=12, skid_max_hold=35, skid_release_curv=0.15,
                  drift_source="policy", skid_force=False, pilot_start=0.5, pilot_release=0.3,
-                 pilot_min_hold=12, pilot_edge=0.6, unstick=True):
+                 pilot_min_hold=12, pilot_edge=0.6, unstick=True, pilot_residual=0.0,
+                 pilot_max_hold=60, pilot_look=12.0, pilot_look_per_speed=0.6, pilot_min_speed=15.0,
+                 pilot_far_scale=2.0, pilot_far_frac=0.5, pilot_off_start=0.5):
         if item_mode not in ITEM_MODES:
             raise ValueError(f"unknown item mode {item_mode}")
         # skid boost: ~1 s gives yellow, ~3 s gives red
@@ -152,7 +158,13 @@ class ButtonRules:
         # pilot mode: SkidPilot does the skid
         # unstick: when blocked against a wall, back up while turning instead of waiting for rescue
         self.unstick, self.acc_fix = unstick, None
-        self.pilot = SkidPilot(start_rate=pilot_start, release_rate=pilot_release, min_hold=int(pilot_min_hold), edge=pilot_edge)
+        # pilot_residual: during a pilot skid, the network's steering is added to the pilot's
+        # steering with this weight (0 = the pilot steers alone, as before)
+        self.pilot_residual = float(pilot_residual)
+        self.pilot = SkidPilot(start_rate=pilot_start, release_rate=pilot_release, min_hold=int(pilot_min_hold),
+                               edge=pilot_edge, max_hold=int(pilot_max_hold), look=pilot_look,
+                               look_per_speed=pilot_look_per_speed, min_speed=pilot_min_speed,
+                               far_scale=pilot_far_scale, far_frac=pilot_far_frac, off_start=pilot_off_start)
         self.skid_min_hold = skid_min_hold
         self.skid_max_hold = skid_max_hold
         self.skid_release_curv = skid_release_curv
@@ -315,7 +327,7 @@ class ButtonRules:
             if self.use_drift:
                 buttons["drift"], fixed = self.pilot(canon, steer, True if wanted is None else wanted)
                 if buttons["drift"]:
-                    self.steer_fix = fixed
+                    self.steer_fix = float(np.clip(fixed + self.pilot_residual * steer, -1.0, 1.0))
             else:
                 buttons["drift"] = 0
             buttons.update({k: int(v) for k, v in learned.items()})

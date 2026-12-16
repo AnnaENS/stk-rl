@@ -89,6 +89,8 @@ def parse_args(argv=None):
     p.add_argument("--pilot-start", type=float, default=0.5, help="SkidPilot: turn rate needed to start a skid")
     p.add_argument("--pilot-edge", type=float, default=0.6, help="SkidPilot: stop the skid this close to the edge")
     p.add_argument("--pilot-min-hold", type=int, default=12, help="SkidPilot: min skid length in steps")
+    p.add_argument("--pilot-residual", type=float, default=0.0,
+                   help="weight of the network's steering added to the SkidPilot's during skids (0 = off, try 0.2)")
     p.add_argument("--skid-force", action="store_true",
                    help="with --drift-source rule: skid in every sharp turn, the policy must learn to steer in skids")
     p.add_argument("--bad-item-penalty", type=float, default=0.0,
@@ -155,7 +157,8 @@ def main(argv=None):
         rule_kwargs={"drift_source": args.drift_source, "skid_start_curv": args.skid_start_curv,
                      "skid_force": args.skid_force, "skid_min_hold": args.skid_min_hold,
                      "skid_max_hold": args.skid_max_hold, "pilot_start": args.pilot_start,
-                     "pilot_edge": args.pilot_edge, "pilot_min_hold": args.pilot_min_hold},
+                     "pilot_edge": args.pilot_edge, "pilot_min_hold": args.pilot_min_hold,
+                     "pilot_residual": args.pilot_residual},
         tracks=args.tracks, num_kart=args.num_kart, difficulty=args.difficulty,
         random_start_prob=args.random_start_prob, chunk_steps=args.chunk_steps,
         item_mode=args.item_mode, use_drift=args.use_drift,
@@ -187,7 +190,7 @@ def main(argv=None):
 
     with open(os.path.join(args.out, "config.json"), "w") as f:
         json.dump({**vars(args), "feature_config": feature_config, "n_features": n_obs}, f, indent=2)
-    extra = {"use_drift": args.use_drift, "drift_source": args.drift_source, "skid_start_curv": args.skid_start_curv, "skid_force": args.skid_force, "skid_min_hold": args.skid_min_hold, "skid_max_hold": args.skid_max_hold, "pilot_start": args.pilot_start, "pilot_edge": args.pilot_edge, "pilot_min_hold": args.pilot_min_hold, "item_mode": args.item_mode, "algo": args.algo}
+    extra = {"use_drift": args.use_drift, "drift_source": args.drift_source, "skid_start_curv": args.skid_start_curv, "skid_force": args.skid_force, "skid_min_hold": args.skid_min_hold, "skid_max_hold": args.skid_max_hold, "pilot_start": args.pilot_start, "pilot_edge": args.pilot_edge, "pilot_min_hold": args.pilot_min_hold, "pilot_residual": args.pilot_residual, "item_mode": args.item_mode, "algo": args.algo}
 
     T, N = args.rollout_steps, args.num_envs
     obs_buf = torch.zeros(T, N, n_obs)
